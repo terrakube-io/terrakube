@@ -4,6 +4,7 @@ import io.terrakube.api.plugin.provider.publish.TestRelease;
 import io.terrakube.api.plugin.registry.RegistryChangeFeed;
 import io.terrakube.api.plugin.registry.RegistryChangeFeed.Change;
 import io.terrakube.api.plugin.registry.RegistryChangeFeed.Page;
+import io.terrakube.api.plugin.scheduler.module.ModuleRefreshLease;
 import io.terrakube.api.plugin.scheduler.module.ModuleRefreshTransactions;
 import io.terrakube.api.plugin.scheduler.module.ModuleVersionNormalizer.NormalizedVersion;
 import io.terrakube.api.plugin.security.token.InternalTokenClassifier;
@@ -261,12 +262,12 @@ class RegistryChangeApiTest extends ProviderPublishTestBase {
         module = modules.save(module);
     }
 
-    private Date lease() {
+    private ModuleRefreshLease lease() {
         // Advance to the next poll without forcing a manual sync.
         Date due = modules.findById(module.getId()).orElseThrow().getNextRefresh();
         Date now = ModuleRefreshTransactions.toSeconds(System.currentTimeMillis());
         Date poll = due != null && due.after(now) ? due : now;
-        Date lease = new Date(poll.getTime() + 120_000);
+        var lease = new ModuleRefreshLease(new Date(poll.getTime() + 120_000));
         assertThat(refresh.claim(module.getId(), lease, poll)).isTrue();
         return lease;
     }

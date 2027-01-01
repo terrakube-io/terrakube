@@ -6,6 +6,7 @@ import io.terrakube.api.plugin.module.preview.ModulePreviewTransactions;
 import io.terrakube.api.plugin.module.preview.ModulePreviewTransactions.Published;
 import io.terrakube.api.plugin.module.preview.ModulePreviewTransactions.Source;
 import io.terrakube.api.plugin.registry.RegistryChangeFeed;
+import io.terrakube.api.plugin.scheduler.module.ModuleRefreshLease;
 import io.terrakube.api.plugin.scheduler.module.ModuleRefreshTransactions;
 import io.terrakube.api.plugin.scheduler.module.ModuleVersionNormalizer.NormalizedVersion;
 import io.terrakube.api.repository.ModuleRepository;
@@ -378,7 +379,7 @@ class ModulePreviewTests extends ServerApplicationTests {
         Date due = modules.findById(module.getId()).orElseThrow().getNextRefresh();
         Date now = ModuleRefreshTransactions.toSeconds(System.currentTimeMillis());
         Date poll = due != null && due.after(now) ? due : now;
-        Date lease = new Date(poll.getTime() + 120_000);
+        var lease = new ModuleRefreshLease(new Date(poll.getTime() + 120_000));
         assertThat(refresh.claim(module.getId(), lease, poll)).isTrue();
         String gitTag = module.getTagPrefix() + "v" + tag;
         Ref ref = new ObjectIdRef.PeeledNonTag(Ref.Storage.NETWORK, "refs/tags/" + gitTag, ObjectId.fromString("a".repeat(40)));

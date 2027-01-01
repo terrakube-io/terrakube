@@ -62,23 +62,27 @@ public interface ModuleRepository extends JpaRepository<Module, UUID> {
 
     // Atomic claim: only one replica's UPDATE can match a due row, the others see 0.
     @Modifying(clearAutomatically = true)
-    @Query("UPDATE module m SET m.nextRefresh = :lease "
+    @Query("UPDATE module m SET m.nextRefresh = :lease, m.refreshClaimId = :claimId "
             + "WHERE m.id = :id AND (m.nextRefresh IS NULL OR m.nextRefresh <= :now)")
-    int claim(@Param("id") UUID id, @Param("lease") Date lease, @Param("now") Date now);
+    int claim(@Param("id") UUID id, @Param("lease") Date lease,
+            @Param("claimId") UUID claimId, @Param("now") Date now);
 
     // Hands claimed modules back when they could not be queued, so they are due on the next tick.
     @Modifying(clearAutomatically = true)
-    @Query("UPDATE module m SET m.nextRefresh = :now WHERE m.id IN :ids AND m.nextRefresh = :lease")
-    int releaseLeases(@Param("ids") List<UUID> ids, @Param("lease") Date lease, @Param("now") Date now);
+    @Query("UPDATE module m SET m.nextRefresh = :now, m.refreshClaimId = NULL "
+            + "WHERE m.id IN :ids AND m.nextRefresh = :lease AND m.refreshClaimId = :claimId")
+    int releaseLeases(@Param("ids") List<UUID> ids, @Param("lease") Date lease,
+            @Param("claimId") UUID claimId, @Param("now") Date now);
 
     // First write of a successful refresh: takes the row lock and proves the lease is still ours, before
     // the caller reads and inserts versions. Neither this nor finishRefresh clears the persistence context:
     // the caller loads the module in between and keeps using it. Refresh results never go through an
     // entity save, which would also move updatedDate on every refresh.
     @Modifying
-    @Query("UPDATE module m SET m.lastRefresh = :now, m.refreshRevision = m.refreshRevision + 1 "
-            + "WHERE m.id = :id AND m.nextRefresh = :lease")
-    int markRefreshed(@Param("id") UUID id, @Param("lease") Date lease, @Param("now") Date now);
+    @Query("UPDATE module m SET m.lastRefresh = :now, m.refreshRevision = m.refreshRevision + 1, m.refreshClaimId = NULL "
+            + "WHERE m.id = :id AND m.nextRefresh = :lease AND m.refreshClaimId = :claimId")
+    int markRefreshed(@Param("id") UUID id, @Param("lease") Date lease,
+            @Param("claimId") UUID claimId, @Param("now") Date now);
 
     @Modifying
     @Query("UPDATE module m SET m.nextRefresh = :next, m.lastRefreshError = NULL, "
@@ -88,10 +92,10 @@ public interface ModuleRepository extends JpaRepository<Module, UUID> {
 
     @Modifying(clearAutomatically = true)
     @Query("UPDATE module m SET m.nextRefresh = :next, m.lastRefresh = :now, m.lastRefreshError = :error, "
-            + "m.refreshRevision = m.refreshRevision + 1 "
-            + "WHERE m.id = :id AND m.nextRefresh = :lease")
-    int recordFailure(@Param("id") UUID id, @Param("lease") Date lease, @Param("next") Date next,
-            @Param("now") Date now, @Param("error") String error);
+            + "m.refreshRevision = m.refreshRevision + 1, m.refreshClaimId = NULL "
+            + "WHERE m.id = :id AND m.nextRefresh = :lease AND m.refreshClaimId = :claimId")
+    int recordFailure(@Param("id") UUID id, @Param("lease") Date lease, @Param("claimId") UUID claimId,
+            @Param("next") Date next, @Param("now") Date now, @Param("error") String error);
 
     // The newest served version, written by the version recalculation (ModuleLatestVersion) after a refresh
     // and after a version change. A targeted UPDATE, not an entity save: the module the recalculation ran
@@ -105,16 +109,24 @@ public interface ModuleRepository extends JpaRepository<Module, UUID> {
     // Manual sync. A refresh still running under the old lease then writes nothing, and the module is
     // claimed again on the next tick.
     @Modifying(clearAutomatically = true)
-    @Query("UPDATE module m SET m.nextRefresh = NULL WHERE m.id = :id AND m.organization.id = :organizationId")
+    @Query("UPDATE module m SET m.nextRefresh = NULL, m.refreshClaimId = NULL "
+            + "WHERE m.id = :id AND m.organization.id = :organizationId")
     int markDue(@Param("id") UUID id, @Param("organizationId") UUID organizationId);
 
     @Query("SELECT m.refreshRevision FROM module m WHERE m.id = :id")
     long refreshRevisionAtSync(@Param("id") UUID id);
 
+    // Elide still needs the managed edits and the stored owner and source for its PREFLUSH checks.
+    @Modifying
+    @QueryHints(@QueryHint(name = "org.hibernate.flushMode", value = "COMMIT"))
+    @Query("UPDATE module m SET m.nextRefresh = NULL, m.refreshClaimId = NULL WHERE m.id = :id")
+    void markDueOnSourceChange(@Param("id") UUID id);
+
     // Webhook-triggered refresh (RepoWebhookService). No clearing: it runs inside webhook transactions that keep
     // using the entities they loaded, and no module entity is saved there.
     @Modifying
-    @Query("UPDATE module m SET m.nextRefresh = NULL WHERE m.id IN :ids")
+    @Query("UPDATE module m SET m.nextRefresh = NULL, m.refreshClaimId = NULL "
+            + "WHERE m.id IN :ids")
     int markDueIds(@Param("ids") List<UUID> ids);
 
     @Query("SELECT m.id, m.source, m.tagPrefix FROM module m "

@@ -104,7 +104,7 @@ class ModuleRefreshWorkerTest {
     @Test
     void failedReadIsRecordedWithItsCauseUnderTheLease() throws Exception {
         UUID id = UUID.randomUUID();
-        Date lease = new Date();
+        var lease = new ModuleRefreshLease(new Date());
         when(transactions.loadTarget(id)).thenReturn(target(id));
         when(metrics.timeLsRemote(any())).thenThrow(new TransportException("https://x.test/r.git: not authorized"));
 
@@ -118,7 +118,7 @@ class ModuleRefreshWorkerTest {
     @Test
     void repositoryWithoutTagsIsAFailure() throws Exception {
         UUID id = UUID.randomUUID();
-        Date lease = new Date();
+        var lease = new ModuleRefreshLease(new Date());
         when(transactions.loadTarget(id)).thenReturn(target(id));
         when(metrics.timeLsRemote(any())).thenReturn(Map.of());
 
@@ -131,7 +131,7 @@ class ModuleRefreshWorkerTest {
     @Test
     void tagsAreRecordedAsSuccess() throws Exception {
         UUID id = UUID.randomUUID();
-        Date lease = new Date();
+        var lease = new ModuleRefreshLease(new Date());
         Map<String, Ref> tags = Map.of("v1.2.0", dummyRef);
         when(transactions.loadTarget(id)).thenReturn(target(id));
         when(metrics.timeLsRemote(any())).thenReturn(tags);
@@ -147,7 +147,7 @@ class ModuleRefreshWorkerTest {
     void goneModuleIsSkipped() throws Exception {
         UUID id = UUID.randomUUID();
 
-        worker.refresh(id, new Date());
+        worker.refresh(id, new ModuleRefreshLease(new Date()));
 
         verify(metrics, never()).timeLsRemote(any());
         verify(transactions, never()).recordFailure(any(), any(), any());
@@ -156,7 +156,7 @@ class ModuleRefreshWorkerTest {
     @Test
     void rejectsUntrustedSourceHostBeforeRequestingVcsToken() throws Exception {
         UUID id = UUID.randomUUID();
-        Date lease = new Date();
+        var lease = new ModuleRefreshLease(new Date());
         TokenService tokenService = mock(TokenService.class);
         when(metrics.timeLsRemote(any())).thenAnswer(inv -> {
             @SuppressWarnings("unchecked")
@@ -187,7 +187,7 @@ class ModuleRefreshWorkerTest {
     void rejectsForeignOrgVcsAndSshBeforeLsRemote() throws Exception {
         UUID id = UUID.randomUUID();
         UUID moduleOrgId = UUID.randomUUID();
-        Date lease = new Date();
+        var lease = new ModuleRefreshLease(new Date());
         Organization otherOrg = new Organization();
         otherOrg.setId(UUID.randomUUID());
 

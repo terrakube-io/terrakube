@@ -1,5 +1,6 @@
 package io.terrakube.api;
 
+import io.terrakube.api.plugin.scheduler.module.ModuleRefreshLease;
 import io.terrakube.api.plugin.scheduler.module.ModuleRefreshTransactions;
 import io.terrakube.api.plugin.vcs.RepoUrlNormalizer;
 import io.terrakube.api.repository.ModuleRepository;
@@ -43,13 +44,17 @@ class ModuleTests extends ServerApplicationTests {
 
     /** A module of the demo organization that the poller has claimed with LEASE. */
     private UUID claimedModule() {
+        return claimedModule(new ModuleRefreshLease(LEASE));
+    }
+
+    private UUID claimedModule(ModuleRefreshLease lease) {
         Module module = new Module();
         module.setName("claimed-" + UUID.randomUUID().toString().substring(0, 8));
         module.setProvider("aws");
         module.setSource("https://git.example.test/acme/network.git");
         module.setOrganization(organizationRepository.findById(UUID.fromString(ORGANIZATION_ID)).orElseThrow());
         UUID id = moduleRepository.save(module).getId();
-        assertThat(moduleRefreshTransactions.claim(id, LEASE, new Date())).isTrue();
+        assertThat(moduleRefreshTransactions.claim(id, lease, new Date())).isTrue();
         return id;
     }
 
@@ -120,15 +125,33 @@ class ModuleTests extends ServerApplicationTests {
 
     @Test
     void patchOfSourceMakesAClaimedModuleDue() {
-        UUID id = claimedModule();
+        var oldLease = new ModuleRefreshLease(LEASE);
+        UUID id = claimedModule(oldLease);
 
         assertThat(patchModule(id, "{\"source\": \"https://git.example.test/acme/network-v2.git\"}"))
                 .isEqualTo(HttpStatus.NO_CONTENT.value());
 
         Module stored = moduleRepository.findById(id).orElseThrow();
         assertThat(stored.getNextRefresh()).isNull();
+        assertThat(stored.getRefreshClaimId()).isNull();
+        moduleRefreshTransactions.recordFailure(id, oldLease, "old repository");
+        assertThat(moduleRepository.findById(id).orElseThrow().getLastRefreshError()).isNull();
         assertThat(stored.getNormalizedSource())
                 .isEqualTo(RepoUrlNormalizer.lookupKey("https://git.example.test/acme/network-v2"));
+    }
+
+    @Test
+    void rejectedSourceChangeKeepsTheClaim() {
+        var lease = new ModuleRefreshLease(LEASE);
+        UUID id = claimedModule(lease);
+
+        assertThat(patchModule(id, "{\"source\":\"https://git.example.test/acme/new.git\",\"provider\":\"not-valid\"}"))
+                .isEqualTo(HttpStatus.BAD_REQUEST.value());
+
+        Module stored = moduleRepository.findById(id).orElseThrow();
+        assertThat(stored.getSource()).isEqualTo("https://git.example.test/acme/network.git");
+        assertThat(stored.getNextRefresh().getTime()).isEqualTo(LEASE.getTime());
+        assertThat(stored.getRefreshClaimId()).isEqualTo(lease.id());
     }
 
     @Test
@@ -171,6 +194,11 @@ class ModuleTests extends ServerApplicationTests {
         assertThat(patchModule(id, "{\"lastRefreshError\": \"forged\"}")).isEqualTo(HttpStatus.FORBIDDEN.value());
         assertThat(patchModule(id, "{\"refreshRevision\": 42}")).isEqualTo(HttpStatus.FORBIDDEN.value());
         assertThat(patchModule(id, "{\"nextRefresh\": null}")).isEqualTo(HttpStatus.FORBIDDEN.value());
+        assertThat(patchModule(id, "{\"refreshClaimId\": null}")).isEqualTo(HttpStatus.NOT_FOUND.value());
+
+        given().header("Authorization", "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS"))
+                .when().get("/api/v1/organization/" + ORGANIZATION_ID + "/module/" + id)
+                .then().statusCode(200).body("data.attributes", Matchers.not(Matchers.hasKey("refreshClaimId")));
 
         assertThat(moduleRepository.findById(id).orElseThrow().getLastRefreshError()).isNull();
     }

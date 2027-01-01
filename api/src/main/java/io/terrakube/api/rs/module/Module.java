@@ -136,6 +136,13 @@ public class Module extends GenericAuditFields {
     @Temporal(TemporalType.TIMESTAMP)
     private Date nextRefresh;
 
+    // Only the poller writes this value. It is never part of the module API.
+    @Exclude
+    @Setter(AccessLevel.NONE)
+    @JdbcTypeCode(Types.VARCHAR)
+    @Column(name = "refresh_claim_id", length = 36, insertable = false, updatable = false)
+    private UUID refreshClaimId;
+
     @CreatePermission(expression = "NONE")
     @UpdatePermission(expression = "NONE")
     @Column(name = "last_refresh")

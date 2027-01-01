@@ -84,6 +84,9 @@ public class ModuleManageHook implements LifeCycleHook<Module> {
                 // written, so the refresh reset runs before it.
                 if (transactionPhase == LifeCycleHookBinding.TransactionPhase.PREFLUSH) {
                     module.setNextRefresh(null);
+                    // A poller may have claimed or finished since Elide loaded a null nextRefresh.
+                    // DynamicUpdate skips a null-to-null change, so reset the stored claim as well.
+                    moduleRepository.markDueOnSourceChange(module.getId());
                     break;
                 }
                 // Bound on source and vcs: the webhook of the old and the new repository may change. The sync

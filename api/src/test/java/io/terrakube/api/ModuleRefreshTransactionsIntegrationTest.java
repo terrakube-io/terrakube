@@ -18,19 +18,25 @@ import org.eclipse.jgit.lib.Ref;
 import org.hibernate.Session;
 import org.hibernate.SessionEventListener;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import io.terrakube.api.plugin.scheduler.module.ModuleLatestVersion;
+import io.terrakube.api.plugin.scheduler.module.ModuleRefreshLease;
 import io.terrakube.api.plugin.scheduler.module.ModuleRefreshTransactions;
 import io.terrakube.api.plugin.scheduler.module.ModuleVersionNormalizer.NormalizedVersion;
+import io.terrakube.api.plugin.security.rbac.RbacService;
 import io.terrakube.api.plugin.vcs.RepoUrlNormalizer;
 import io.terrakube.api.repository.ModuleRepository;
+import io.terrakube.api.repository.ModuleShareRepository;
 import io.terrakube.api.repository.ModuleVersionRepository;
 import io.terrakube.api.rs.Organization;
 import io.terrakube.api.rs.VersionStatus;
@@ -39,8 +45,14 @@ import io.terrakube.api.rs.module.ModuleVersion;
 import io.terrakube.api.rs.vcs.Vcs;
 import io.terrakube.api.rs.vcs.VcsType;
 
+import static io.restassured.RestAssured.given;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
 
@@ -60,6 +72,9 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
 
     @Autowired
     PlatformTransactionManager transactionManager;
+
+    @MockitoSpyBean
+    RbacService rbac;
 
     private static Date nowSeconds() {
         return Date.from(Instant.now().truncatedTo(ChronoUnit.SECONDS));
@@ -110,8 +125,8 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
         Module module = seed(null);
         Date now = nowSeconds();
 
-        assertThat(transactions.claim(module.getId(), plusMinutes(now, 5), now)).isTrue();
-        assertThat(transactions.claim(module.getId(), plusMinutes(now, 5), now)).isFalse();
+        assertThat(transactions.claim(module.getId(), new ModuleRefreshLease(plusMinutes(now, 5)), now)).isTrue();
+        assertThat(transactions.claim(module.getId(), new ModuleRefreshLease(plusMinutes(now, 5)), now)).isFalse();
         assertThat(reload(module).getNextRefresh().getTime()).isEqualTo(plusMinutes(now, 5).getTime());
     }
 
@@ -119,22 +134,76 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
     void staleWriterAfterLeaseReclaimWritesNothing() {
         Module module = seed(null);
         Date now = nowSeconds();
-        Date staleLease = plusMinutes(now, 5);
+        var staleLease = new ModuleRefreshLease(plusMinutes(now, 5));
         assertThat(transactions.claim(module.getId(), staleLease, now)).isTrue();
         // The first refresh outlives its lease and another tick claims the module again.
         Date later = plusMinutes(now, 6);
-        Date currentLease = plusMinutes(later, 5);
+        var currentLease = new ModuleRefreshLease(plusMinutes(later, 5));
         assertThat(transactions.claim(module.getId(), currentLease, later)).isTrue();
 
         transactions.recordSuccess(module.getId(), staleLease, canonical("v1.0.0"), refs("v1.0.0"));
         transactions.recordFailure(module.getId(), staleLease, "other: late");
 
         Module stored = reload(module);
-        assertThat(stored.getNextRefresh().getTime()).isEqualTo(currentLease.getTime());
+        assertThat(stored.getNextRefresh().getTime()).isEqualTo(currentLease.expiry().getTime());
         assertThat(stored.getLastRefresh()).isNull();
         assertThat(stored.getRefreshRevision()).isZero();
         assertThat(stored.getLastRefreshError()).isNull();
         assertThat(moduleVersionRepository.findAllByModuleId(module.getId())).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"success", "failure", "release"})
+    void manualSyncFencesTheOldWorkerEvenWhenTheNextClaimHasTheSameExpiry(String oldResult) {
+        Module module = seed(null);
+        UUID id = module.getId();
+        Date now = nowSeconds();
+        Date expiry = plusMinutes(now, 5);
+        var stale = new ModuleRefreshLease(expiry);
+        assertThat(transactions.claim(id, stale, now)).isTrue();
+        assertThat(transactions.markDue(id, DEMO_ORGANIZATION_ID)).hasValue(0);
+        // Two replicas can claim in the same second, or different ticks can land on the same expiry.
+        var current = new ModuleRefreshLease(expiry);
+        assertThat(transactions.claim(id, current, now)).isTrue();
+        switch (oldResult) {
+            case "success" -> transactions.recordSuccess(id, stale, canonical("v1.0.0"), refs("v1.0.0"));
+            case "failure" -> transactions.recordFailure(id, stale, "stale");
+            case "release" -> transactions.releaseLeases(List.of(id), stale);
+            default -> throw new AssertionError(oldResult);
+        }
+
+        Module pending = reload(module);
+        assertThat(pending.getRefreshRevision()).isZero();
+        assertThat(pending.getNextRefresh().getTime()).isEqualTo(expiry.getTime());
+        assertThat(pending.getLastRefresh()).isNull();
+        assertThat(pending.getLastRefreshError()).isNull();
+        assertThat(moduleVersionRepository.findAllByModuleId(id)).isEmpty();
+
+        transactions.recordSuccess(id, current, canonical("v2.0.0"), refs("v2.0.0"));
+        assertThat(reload(module).getRefreshRevision()).isOne();
+        assertThat(moduleVersionRepository.findAllByModuleId(id))
+                .extracting(ModuleVersion::getVersion).containsExactly("2.0.0");
+    }
+
+    @Test
+    void webhookResyncKeepsTheNextClaimEvenWhenTheOldBatchIsReleased() {
+        Date now = nowSeconds();
+        String source = "https://github.com/acme/module-" + UUID.randomUUID();
+        Module changed = seedSource(source, null, null);
+        Module other = seed(null);
+        var batch = new ModuleRefreshLease(plusMinutes(now, 5));
+        var next = new ModuleRefreshLease(batch.expiry());
+        assertThat(transactions.claim(changed.getId(), batch, now)).isTrue();
+        assertThat(transactions.claim(other.getId(), batch, now)).isTrue();
+
+        assertThat(transactions.markDueBySource(source, "v1.0.0")).isOne();
+        assertThat(transactions.claim(changed.getId(), next, now)).isTrue();
+        transactions.releaseLeases(List.of(changed.getId(), other.getId()), batch);
+
+        assertThat(reload(other).getNextRefresh().getTime()).isLessThanOrEqualTo(System.currentTimeMillis());
+        assertThat(reload(changed).getNextRefresh().getTime()).isEqualTo(next.expiry().getTime());
+        transactions.recordFailure(changed.getId(), next, "current");
+        assertThat(reload(changed).getLastRefreshError()).isEqualTo("current");
     }
 
     @Test
@@ -157,7 +226,7 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
         Module later = seed(plusMinutes(now, 10));
 
         assertThat(moduleRepository.findDueIds(now, PageRequest.of(0, 1000))).doesNotContain(later.getId());
-        assertThat(transactions.claim(later.getId(), plusMinutes(now, 5), now)).isFalse();
+        assertThat(transactions.claim(later.getId(), new ModuleRefreshLease(plusMinutes(now, 5)), now)).isFalse();
     }
 
     @Test
@@ -176,7 +245,7 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
     void failureRecordsErrorAndSuccessClearsIt() {
         Module module = seed(null);
         Date now = nowSeconds();
-        Date lease = plusMinutes(now, 5);
+        var lease = new ModuleRefreshLease(plusMinutes(now, 5));
         transactions.claim(module.getId(), lease, now);
 
         transactions.recordFailure(module.getId(), lease, "auth: https://git.example.test/acme/network.git: not authorized");
@@ -187,7 +256,7 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
         assertThat(secondsBetween(failed.getLastRefresh(), failed.getNextRefresh())).isBetween(51 * 60L, 69 * 60L);
 
         Date retryAt = new Date(failed.getNextRefresh().getTime() + 1000);
-        Date retryLease = plusMinutes(retryAt, 5);
+        var retryLease = new ModuleRefreshLease(plusMinutes(retryAt, 5));
         assertThat(transactions.claim(module.getId(), retryLease, retryAt)).isTrue();
         transactions.recordSuccess(module.getId(), retryLease, canonical("v1.0.0"), refs("v1.0.0"));
 
@@ -199,9 +268,10 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
     void longErrorIsTruncated() {
         Module module = seed(null);
         Date now = nowSeconds();
-        transactions.claim(module.getId(), plusMinutes(now, 5), now);
+        var lease = new ModuleRefreshLease(plusMinutes(now, 5));
+        assertThat(transactions.claim(module.getId(), lease, now)).isTrue();
 
-        transactions.recordFailure(module.getId(), plusMinutes(now, 5), "other: " + "x".repeat(2000));
+        transactions.recordFailure(module.getId(), lease, "other: " + "x".repeat(2000));
 
         assertThat(reload(module).getLastRefreshError()).hasSize(1024);
     }
@@ -221,15 +291,17 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
 
         // Nothing new: the tag age stays, so the module stays on the dormant interval.
         Date now = nowSeconds();
-        transactions.claim(module.getId(), plusMinutes(now, 5), now);
-        transactions.recordSuccess(module.getId(), plusMinutes(now, 5), canonical("v1.0.0"), refs("v1.0.0"));
+        var lease = new ModuleRefreshLease(plusMinutes(now, 5));
+        assertThat(transactions.claim(module.getId(), lease, now)).isTrue();
+        transactions.recordSuccess(module.getId(), lease, canonical("v1.0.0"), refs("v1.0.0"));
         Module unchanged = reload(module);
         assertThat(unchanged.getLastTagDetectedAt().getTime()).isEqualTo(longAgo.getTime());
         assertThat(secondsBetween(unchanged.getLastRefresh(), unchanged.getNextRefresh())).isBetween(306 * 60L, 414 * 60L);
 
         Date retryAt = new Date(unchanged.getNextRefresh().getTime() + 1000);
-        transactions.claim(module.getId(), plusMinutes(retryAt, 5), retryAt);
-        transactions.recordSuccess(module.getId(), plusMinutes(retryAt, 5), canonical("v1.0.0", "v1.1.0"),
+        var retryLease = new ModuleRefreshLease(plusMinutes(retryAt, 5));
+        assertThat(transactions.claim(module.getId(), retryLease, retryAt)).isTrue();
+        transactions.recordSuccess(module.getId(), retryLease, canonical("v1.0.0", "v1.1.0"),
                 refs("v1.0.0", "v1.1.0"));
 
         Module tagged = reload(module);
@@ -261,9 +333,10 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
         seedVersion(module, "1.1.0", "v1.1.0");
         seedVersion(module, "2.0.0", null);
         Date now = nowSeconds();
-        transactions.claim(module.getId(), plusMinutes(now, 5), now);
+        var lease = new ModuleRefreshLease(plusMinutes(now, 5));
+        assertThat(transactions.claim(module.getId(), lease, now)).isTrue();
 
-        transactions.recordSuccess(module.getId(), plusMinutes(now, 5), canonical("v1.0.0"), refs("v1.0.0"));
+        transactions.recordSuccess(module.getId(), lease, canonical("v1.0.0"), refs("v1.0.0"));
 
         assertThat(moduleVersionRepository.findAllByModuleId(module.getId())).extracting(ModuleVersion::getVersion)
                 .containsExactly("1.0.0");
@@ -280,9 +353,10 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
         Map<String, Ref> tags = new HashMap<>(refs("v0.9.0"));
         tags.put("1.0.0", ref("1.0.0", "fedcba9876543210fedcba9876543210fedcba98"));
         Date now = nowSeconds();
-        transactions.claim(module.getId(), plusMinutes(now, 5), now);
+        var lease = new ModuleRefreshLease(plusMinutes(now, 5));
+        assertThat(transactions.claim(module.getId(), lease, now)).isTrue();
 
-        transactions.recordSuccess(module.getId(), plusMinutes(now, 5),
+        transactions.recordSuccess(module.getId(), lease,
                 Map.of("1.0.0", new NormalizedVersion("1.0.0", "1.0.0")), tags);
 
         assertThat(moduleVersionRepository.findAllByModuleId(module.getId()))
@@ -299,9 +373,10 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
         seedVersion(module, "0.9.0", "v0.9.0", VersionStatus.deprecated, "Upgrade to 1.0.0");
         seedVersion(module, "0.8.0", "v0.8.0", VersionStatus.removed, "Removed, use 1.0.0");
         Date now = nowSeconds();
-        transactions.claim(module.getId(), plusMinutes(now, 5), now);
+        var lease = new ModuleRefreshLease(plusMinutes(now, 5));
+        assertThat(transactions.claim(module.getId(), lease, now)).isTrue();
 
-        transactions.recordSuccess(module.getId(), plusMinutes(now, 5), canonical("v1.0.0"), refs("v1.0.0"));
+        transactions.recordSuccess(module.getId(), lease, canonical("v1.0.0"), refs("v1.0.0"));
 
         assertThat(moduleVersionRepository.findAllByModuleId(module.getId()))
                 .extracting(ModuleVersion::getVersion, ModuleVersion::getStatus, ModuleVersion::getDeprecationMessage)
@@ -315,7 +390,7 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
     void successThatChangesLatestVersionKeepsTheComputedNextRefresh() {
         Module module = seed(null);
         Date now = nowSeconds();
-        Date lease = plusMinutes(now, 5);
+        var lease = new ModuleRefreshLease(plusMinutes(now, 5));
         transactions.claim(module.getId(), lease, now);
 
         // A new version also moves latest_version, which ModuleLatestVersion writes through a targeted UPDATE.
@@ -323,7 +398,7 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
 
         Module stored = reload(module);
         assertThat(stored.getLatestVersion()).isEqualTo("1.0.0");
-        assertThat(stored.getNextRefresh().getTime()).isNotEqualTo(lease.getTime());
+        assertThat(stored.getNextRefresh().getTime()).isNotEqualTo(lease.expiry().getTime());
         // A tag was just detected, so the active interval (15 min) applies, moved by at most 15 %.
         assertThat(secondsBetween(stored.getLastRefresh(), stored.getNextRefresh())).isBetween(765L, 1035L);
         assertThat(stored.getNextRefresh().getTime() % 1000).isZero();
@@ -333,7 +408,7 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
     void entityUpdateAfterClaimKeepsTheLease() {
         Module module = seed(null);
         Date now = nowSeconds();
-        Date lease = plusMinutes(now, 5);
+        var lease = new ModuleRefreshLease(plusMinutes(now, 5));
         TransactionTemplate request = new TransactionTemplate(transactionManager);
         TransactionTemplate poller = new TransactionTemplate(transactionManager);
         poller.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -347,7 +422,62 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
 
         Module stored = reload(module);
         assertThat(stored.getDescription()).isEqualTo("changed while claimed");
-        assertThat(stored.getNextRefresh().getTime()).isEqualTo(lease.getTime());
+        assertThat(stored.getNextRefresh().getTime()).isEqualTo(lease.expiry().getTime());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void sourceChangeInvalidatesAClaimMadeAfterThePatchLoadedADueModule(boolean workerFinished) {
+        Module module = seed(null);
+        UUID id = module.getId();
+        Date now = nowSeconds();
+        var lease = new ModuleRefreshLease(plusMinutes(now, 5));
+        var poller = new TransactionTemplate(transactionManager);
+        poller.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+
+        // Elide checks the loaded module before PREFLUSH. Commit a claim in that gap without
+        // changing the permission decision or scheduling a background thread.
+        when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        doAnswer(check -> {
+            poller.executeWithoutResult(tx -> assertThat(transactions.claim(id, lease, now)).isTrue());
+            if (workerFinished) {
+                poller.executeWithoutResult(tx -> transactions.recordSuccess(id, lease, Map.of(), Map.of()));
+            }
+            return check.callRealMethod();
+        }).doCallRealMethod().when(rbac).canManageModule(any());
+
+        String source = "https://git.example.test/acme/network-v2.git";
+        given().headers("Authorization", "Bearer " + generatePAT("TERRAKUBE_DEVELOPERS"),
+                        "Content-Type", "application/vnd.api+json")
+                .body("""
+                        {"data":{"type":"module","id":"%s","attributes":{"source":"%s"}}}
+                        """.formatted(id, source))
+                .patch("/api/v1/organization/" + DEMO_ORGANIZATION_ID + "/module/" + id)
+                .then().statusCode(204);
+        verify(rbac, atLeastOnce()).canManageModule(any());
+
+        if (!workerFinished) {
+            transactions.recordSuccess(id, lease, canonical("v1.0.0"), refs("v1.0.0"));
+        }
+        assertThat(moduleVersionRepository.findAllByModuleId(id)).extracting(ModuleVersion::getVersion).isEmpty();
+        Module changed = reload(module);
+        assertThat(changed.getSource()).isEqualTo(source);
+        assertThat(changed.getNextRefresh()).isNull();
+        assertThat(changed.getRefreshClaimId()).isNull();
+        assertThat(changed.getRefreshRevision()).isEqualTo(workerFinished ? 1 : 0);
+    }
+
+    @Test
+    @Transactional
+    void sourceChangeKeepsTheStoredOriginVisibleToPreflushChecks(@Autowired ModuleShareRepository shares) {
+        Module module = seed(null);
+        moduleRepository.flush();
+        String original = module.getSource();
+        module.setSource("https://git.example.test/acme/network-v2.git");
+
+        moduleRepository.markDueOnSourceChange(module.getId());
+
+        assertThat(shares.lockOrigin(module.getId()).orElseThrow().getSource()).isEqualTo(original);
     }
 
     @Test
@@ -395,7 +525,7 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
     void syncReturnsTheLastCommittedRefreshAndInvalidatesAnEarlierLease() {
         Date now = nowSeconds();
         Module module = seed(null);
-        Date lease = plusMinutes(now, 5);
+        var lease = new ModuleRefreshLease(plusMinutes(now, 5));
         assertThat(transactions.claim(module.getId(), lease, now)).isTrue();
         transactions.recordSuccess(module.getId(), lease, canonical("v1.0.0"), refs("v1.0.0"));
         long completed = reload(module).getLastRefresh().getTime();
@@ -403,9 +533,10 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
         assertThat(transactions.markDue(module.getId(), UUID.randomUUID())).isEmpty();
         assertThat(reload(module).getNextRefresh()).isNotNull();
         assertThat(transactions.markDue(module.getId(), DEMO_ORGANIZATION_ID)).hasValue(1);
-        assertThat(transactions.claim(module.getId(), lease, now)).isTrue();
+        var retry = new ModuleRefreshLease(lease.expiry());
+        assertThat(transactions.claim(module.getId(), retry, now)).isTrue();
         assertThat(transactions.markDue(module.getId(), DEMO_ORGANIZATION_ID)).hasValue(1);
-        transactions.recordFailure(module.getId(), lease, "late failure");
+        transactions.recordFailure(module.getId(), retry, "late failure");
         Module queued = reload(module);
         assertThat(queued.getRefreshRevision()).isOne();
         assertThat(queued.getLastRefresh().getTime()).isEqualTo(completed);
@@ -416,9 +547,10 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
     @Test
     void completionsAdvanceEvenWhenReplicaClocksRepeatOrGoBackwards() {
         Date now = nowSeconds();
-        Date lease = plusMinutes(now, 5);
-        Module module = seed(lease);
+        var lease = new ModuleRefreshLease(plusMinutes(now, 5));
+        Module module = seed(null);
         UUID id = module.getId();
+        assertThat(transactions.claim(id, lease, now)).isTrue();
         transactions.recordSuccess(id, lease, Map.of(), Map.of());
         Date first = reload(module).getLastRefresh();
 
@@ -427,9 +559,10 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
         long revision = 1;
         for (Date completed : List.of(first, plusMinutes(first, -1))) {
             assertThat(transactions.markDue(id, DEMO_ORGANIZATION_ID)).hasValue(revision);
-            assertThat(transactions.claim(id, lease, now)).isTrue();
+            var retry = new ModuleRefreshLease(lease.expiry());
+            assertThat(transactions.claim(id, retry, now)).isTrue();
             writer.executeWithoutResult(status -> assertThat(moduleRepository.recordFailure(
-                    id, lease, plusMinutes(now, 60), completed, "same failure")).isOne());
+                    id, retry.expiry(), retry.id(), plusMinutes(now, 60), completed, "same failure")).isOne());
 
             Module stored = reload(module);
             assertThat(stored.getLastRefresh().getTime()).isEqualTo(completed.getTime());
@@ -440,8 +573,10 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
 
     @Test
     void rolledBackRefreshDoesNotAdvanceTheRevision() {
-        Date lease = plusMinutes(nowSeconds(), 5);
-        Module module = seed(lease);
+        Date now = nowSeconds();
+        var lease = new ModuleRefreshLease(plusMinutes(now, 5));
+        Module module = seed(null);
+        assertThat(transactions.claim(module.getId(), lease, now)).isTrue();
         new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
             transactions.recordSuccess(module.getId(), lease, canonical("v1.0.0"), refs("v1.0.0"));
             assertThat(moduleRepository.refreshRevisionAtSync(module.getId())).isOne();
@@ -458,7 +593,7 @@ class ModuleRefreshTransactionsIntegrationTest extends ServerApplicationTests {
     void releasedLeaseIsDueAgain() {
         Module module = seed(null);
         Date now = nowSeconds();
-        Date lease = plusMinutes(now, 5);
+        var lease = new ModuleRefreshLease(plusMinutes(now, 5));
         transactions.claim(module.getId(), lease, now);
 
         transactions.releaseLeases(List.of(module.getId()), lease);
