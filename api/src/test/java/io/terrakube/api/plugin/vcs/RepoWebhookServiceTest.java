@@ -655,7 +655,11 @@ class RepoWebhookServiceTest {
         @Test
         void v2WebhookPullRequestScenario() throws Exception {
             String repoUrl = "https://github.com/owner/repo";
-            String payload = "{\"action\":\"opened\", \"pull_request\": {\"number\": 42, \"head\": {\"sha\": \"def456\"}}}";
+            String payload = """
+                    {"action":"opened","number":42,"pull_request":{"title":"Update subnet routes",
+                     "head":{"sha":"def456","ref":"feature-branch"},"base":{"ref":"main"},
+                     "url":"https://api.github.com/repos/owner/repo/pulls/42"}}
+                    """;
 
             RepoWebhook rw = repoWebhookWith(repoUrl, "pr-migration-test-secret");
 
@@ -679,17 +683,12 @@ class RepoWebhookServiceTest {
 
             Map<String, String> headers = Map.of("x-github-event", "pull_request");
 
-            WebhookResult prResult = new WebhookResult();
-            prResult.setEvent("pull_request");
-            prResult.setValid(true);
-            prResult.setBranch("feature-branch");
-            prResult.setCommit("def456");
-            prResult.setPrNumber(42);
-            prResult.setPrFilesUrl("https://api.github.com/repos/owner/repo/pulls/42/files");
-            when(gitHubWebhookService.parseGitHubPayload(eq(payload), any())).thenReturn(prResult);
+            GitHubWebhookService parser = new GitHubWebhookService(objectMapper, null, webhookProperties);
+            when(gitHubWebhookService.parseGitHubPayload(payload, headers))
+                    .thenAnswer(inv -> parser.parseGitHubPayload(payload, headers));
 
-            // Mock file changes for PR
-            when(gitHubWebhookService.fetchPrFileChanges(any(), eq(repoUrl), eq(prResult.getPrFilesUrl())))
+            when(gitHubWebhookService.fetchPrFileChanges(any(), eq(repoUrl),
+                    eq("https://api.github.com/repos/owner/repo/pulls/42/files")))
                     .thenReturn(List.of("variables.tf"));
 
             // Process webhook (V1 state) - should create 0 jobs
@@ -744,6 +743,7 @@ class RepoWebhookServiceTest {
                     .containsExactlyInAnyOrder("pr-template-1", "pr-template-2");
 
             assertThat(savedJobs).allSatisfy(job -> {
+                assertThat(job.getComments()).isEqualTo("Update subnet routes");
                 assertThat(job.getCommitId()).isEqualTo("def456");
                 assertThat(job.getOverrideBranch()).isEqualTo("feature-branch");
             });

@@ -8,6 +8,7 @@ import lombok.Setter;
 import lombok.ToString;
 import lombok.extern.slf4j.Slf4j;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -17,6 +18,9 @@ import java.util.List;
 @Slf4j
 @JsonIgnoreProperties(ignoreUnknown = true)
 public class WebhookResult {
+    // SQL Server sizes the varchar(512) comments column in bytes, not characters.
+    private static final int MAX_TITLE_BYTES = 512;
+
     private String workspaceId;
     private String branch;
     private String baseBranch;
@@ -26,6 +30,7 @@ public class WebhookResult {
     private String via;
     private List<String> fileChanges;
     private String commit;
+    private String runTitle;
     private Number prNumber;
     private boolean isRelease;
     private String commentBody;
@@ -40,6 +45,22 @@ public class WebhookResult {
     /** The tag that was pushed or created, or null. Marks the modules of the repository due for a refresh. */
     private String tag;
 
+    public void setRunTitle(String value) {
+        String title = value == null ? "" : value.lines().findFirst().orElse("").strip();
+        int end = 0;
+        int bytes = 0;
+        while (end < title.length()) {
+            int next = title.offsetByCodePoints(end, 1);
+            bytes += title.substring(end, next).getBytes(StandardCharsets.UTF_8).length;
+            if (bytes > MAX_TITLE_BYTES) {
+                break;
+            }
+            end = next;
+        }
+        title = title.substring(0, end);
+        runTitle = title.isEmpty() ? null : title;
+    }
+
     public WebhookResult copy() {
         WebhookResult copy = new WebhookResult();
         copy.workspaceId = this.workspaceId;
@@ -51,6 +72,7 @@ public class WebhookResult {
         copy.via = this.via;
         copy.fileChanges = this.fileChanges != null ? new ArrayList<>(this.fileChanges) : null;
         copy.commit = this.commit;
+        copy.runTitle = this.runTitle;
         copy.prNumber = this.prNumber;
         copy.isRelease = this.isRelease;
         copy.commentBody = this.commentBody;

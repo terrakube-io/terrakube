@@ -270,6 +270,7 @@ public class WebhookService {
         job.setUpdatedDate(triggerDate);
         job.setVia(webhookResult.getVia() != null ? webhookResult.getVia() : JobVia.UI.getValue());
         job.setCommitId(webhookResult.getCommit());
+        job.setComments(webhookResult.getRunTitle());
         return job;
     }
 

@@ -46,10 +46,12 @@ export function buildResourceOptions(resources: Resource[]): { value: string; la
 const CLI_JOB_COMMENT = "terraform-cli";
 
 // A job created through the API can carry a short reason in its comments; use its first line as the run title.
-function getJobComment(comments: unknown): string | undefined {
+function getJobComment(comments: unknown, via?: string): string | undefined {
   if (typeof comments !== "string") return undefined;
   const firstLine = comments.trim().split("\n")[0].trim();
-  return firstLine && firstLine !== CLI_JOB_COMMENT ? firstLine : undefined;
+  // CLI jobs created before the via column existed have no via.
+  const isCliMarker = firstLine === CLI_JOB_COMMENT && (!via || via === JobVia.Cli);
+  return firstLine && !isCliMarker ? firstLine : undefined;
 }
 
 export const include = {
@@ -224,7 +226,7 @@ export async function setupWorkspaceIncludes(
         jobs.push({
           id: element.id,
           title:
-            getJobComment(element.attributes?.comments) ??
+            getJobComment(element.attributes?.comments, jobVia) ??
             (isNonUi
               ? "Triggered via " + formatJobVia(jobVia)
               : "Queue manually using " + getIaCNameById(data?.data?.attributes?.iacType)),

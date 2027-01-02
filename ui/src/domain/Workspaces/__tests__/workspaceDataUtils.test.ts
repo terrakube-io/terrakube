@@ -273,6 +273,18 @@ describe("setupWorkspaceIncludes job and history titles", () => {
     expect((await runSetup(cli)).jobs[0].title).toBe("Triggered via CLI");
   });
 
+  it("shows a webhook title that matches the CLI marker", async () => {
+    const payload = createPayload("Github");
+    Object.assign(payload.included[0].attributes, { comments: "terraform-cli" });
+    expect((await runSetup(payload)).jobs[0].title).toBe("terraform-cli");
+  });
+
+  it("hides the CLI marker on older jobs without a via", async () => {
+    const payload = createPayload("CLI");
+    Object.assign(payload.included[0].attributes, { comments: "terraform-cli", via: null });
+    expect((await runSetup(payload)).jobs[0].title).toBe("Queue manually using Terraform");
+  });
+
   it("prefers the job comment over the Triggered via title for webhook runs", async () => {
     const payload = createPayload("Github");
     Object.assign(payload.included[0].attributes, { comments: "Deploy release 2.4" });

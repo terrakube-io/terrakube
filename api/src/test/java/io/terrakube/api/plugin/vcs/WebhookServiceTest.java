@@ -18,6 +18,10 @@ import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -142,6 +146,50 @@ public class WebhookServiceTest {
         lenient().doReturn(List.of(pullRequestEvent))
                 .when(webhookEventRepository)
                 .findByWebhookAndEventOrderByPriorityAsc(webhook, WebhookEventType.PULL_REQUEST);
+    }
+
+    static Stream<Arguments> pushTitles() {
+        String prefix = "a".repeat(511);
+        return Stream.of(
+                Arguments.of("Fix subnet routing\r\n\r\nDetails", "Fix subnet routing"),
+                Arguments.of(null, null),
+                Arguments.of(" \t \nDetails", null),
+                Arguments.of(prefix + "🚀", prefix),
+                Arguments.of("é".repeat(300), "é".repeat(256)),
+                Arguments.of("a".repeat(600), "a".repeat(512)));
+    }
+
+    @ParameterizedTest
+    @MethodSource("pushTitles")
+    void pushStoresHeadCommitTitle(String message, String expected) throws Exception {
+        UUID webhookId = UUID.randomUUID();
+        workspace.setId(UUID.randomUUID());
+        doReturn(Optional.of(webhook)).when(webhookRepository).findById(webhookId);
+        WebhookEvent event = new WebhookEvent();
+        event.setEvent(WebhookEventType.PUSH);
+        event.setBranch("main");
+        event.setPath("*");
+        event.setPathType(WebhookEventPathType.PATTERN);
+        event.setTemplateId("plan-template");
+        doReturn(List.of(event)).when(webhookEventRepository)
+                .findByWebhookAndEventOrderByPriorityAsc(webhook, WebhookEventType.PUSH);
+        var head = objectMapper.createObjectNode().put("id", "abc123");
+        if (message != null) {
+            head.put("message", message);
+        }
+        String payload = objectMapper.writeValueAsString(Map.of("ref", "refs/heads/main", "head_commit", head,
+                "commits", List.of(Map.of("added", List.of("main.tf"), "modified", List.of(), "removed", List.of()))));
+        Map<String, String> headers = Map.of("x-github-event", "push");
+        GitHubWebhookService parser = new GitHubWebhookService(objectMapper, null, webhookProperties);
+        doReturn(parser.parseGitHubPayload(payload, headers)).when(gitHubWebhookService)
+                .processWebhook(eq(payload), eq(headers), any(), any(), any());
+        org.mockito.Mockito.when(jobRepository.save(any(Job.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        subject.processWebhook(webhookId.toString(), payload, headers);
+
+        ArgumentCaptor<Job> saved = ArgumentCaptor.forClass(Job.class);
+        verify(jobRepository).save(saved.capture());
+        assertEquals(expected, saved.getValue().getComments());
     }
 
     private WebhookResult createCommentResult(String command, int prNumber) {
