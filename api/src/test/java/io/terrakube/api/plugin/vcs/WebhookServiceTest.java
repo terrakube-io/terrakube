@@ -154,7 +154,9 @@ public class WebhookServiceTest {
                 Arguments.of("Fix subnet routing\r\n\r\nDetails", "Fix subnet routing"),
                 Arguments.of(null, null),
                 Arguments.of(" \t \nDetails", null),
-                Arguments.of(prefix + "🚀", prefix));
+                Arguments.of(prefix + "🚀", prefix),
+                Arguments.of("é".repeat(300), "é".repeat(256)),
+                Arguments.of("a".repeat(600), "a".repeat(512)));
     }
 
     @ParameterizedTest

@@ -8,6 +8,7 @@ import lombok.Setter;
 import lombok.ToString;
 import lombok.extern.slf4j.Slf4j;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -17,7 +18,8 @@ import java.util.List;
 @Slf4j
 @JsonIgnoreProperties(ignoreUnknown = true)
 public class WebhookResult {
-    private static final int MAX_TITLE_LENGTH = 512;
+    // SQL Server sizes the varchar(512) comments column in bytes, not characters.
+    private static final int MAX_TITLE_BYTES = 512;
 
     private String workspaceId;
     private String branch;
@@ -45,13 +47,17 @@ public class WebhookResult {
 
     public void setRunTitle(String value) {
         String title = value == null ? "" : value.lines().findFirst().orElse("").strip();
-        if (title.length() > MAX_TITLE_LENGTH) {
-            int end = MAX_TITLE_LENGTH;
-            if (Character.isSurrogatePair(title.charAt(end - 1), title.charAt(end))) {
-                end--;
+        int end = 0;
+        int bytes = 0;
+        while (end < title.length()) {
+            int next = title.offsetByCodePoints(end, 1);
+            bytes += title.substring(end, next).getBytes(StandardCharsets.UTF_8).length;
+            if (bytes > MAX_TITLE_BYTES) {
+                break;
             }
-            title = title.substring(0, end);
+            end = next;
         }
+        title = title.substring(0, end);
         runTitle = title.isEmpty() ? null : title;
     }
 
