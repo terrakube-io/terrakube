@@ -28,4 +28,5 @@ class Commit{
 @JsonIgnoreProperties(ignoreUnknown = true)
 class HeadCommit{
     String id;
+    String message;
 }

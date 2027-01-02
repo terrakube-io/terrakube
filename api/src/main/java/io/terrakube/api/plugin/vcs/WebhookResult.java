@@ -17,6 +17,8 @@ import java.util.List;
 @Slf4j
 @JsonIgnoreProperties(ignoreUnknown = true)
 public class WebhookResult {
+    private static final int MAX_TITLE_LENGTH = 512;
+
     private String workspaceId;
     private String branch;
     private String baseBranch;
@@ -26,6 +28,7 @@ public class WebhookResult {
     private String via;
     private List<String> fileChanges;
     private String commit;
+    private String runTitle;
     private Number prNumber;
     private boolean isRelease;
     private String commentBody;
@@ -40,6 +43,18 @@ public class WebhookResult {
     /** The tag that was pushed or created, or null. Marks the modules of the repository due for a refresh. */
     private String tag;
 
+    public void setRunTitle(String value) {
+        String title = value == null ? "" : value.lines().findFirst().orElse("").strip();
+        if (title.length() > MAX_TITLE_LENGTH) {
+            int end = MAX_TITLE_LENGTH;
+            if (Character.isSurrogatePair(title.charAt(end - 1), title.charAt(end))) {
+                end--;
+            }
+            title = title.substring(0, end);
+        }
+        runTitle = title.isEmpty() ? null : title;
+    }
+
     public WebhookResult copy() {
         WebhookResult copy = new WebhookResult();
         copy.workspaceId = this.workspaceId;
@@ -51,6 +66,7 @@ public class WebhookResult {
         copy.via = this.via;
         copy.fileChanges = this.fileChanges != null ? new ArrayList<>(this.fileChanges) : null;
         copy.commit = this.commit;
+        copy.runTitle = this.runTitle;
         copy.prNumber = this.prNumber;
         copy.isRelease = this.isRelease;
         copy.commentBody = this.commentBody;

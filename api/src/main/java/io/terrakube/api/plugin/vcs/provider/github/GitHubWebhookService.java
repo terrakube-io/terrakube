@@ -117,6 +117,7 @@ public class GitHubWebhookService extends WebhookServiceBase {
             try {
                 GitHubWebhookModel gitHubWebhookModel = objectMapper.readValue(jsonPayload, GitHubWebhookModel.class);
                 result.setCommit(gitHubWebhookModel.getHead_commit().getId());
+                result.setRunTitle(gitHubWebhookModel.getHead_commit().getMessage());
                 gitHubWebhookModel.getCommits().forEach(commit -> {
                     fileChanges.addAll(commit.getAdded());
                     fileChanges.addAll(commit.getRemoved());
@@ -136,6 +137,7 @@ public class GitHubWebhookService extends WebhookServiceBase {
 
                 String prCommitId = rootNode.path("pull_request").path("head").path("sha").asText();
                 result.setCommit(prCommitId);
+                result.setRunTitle(rootNode.path("pull_request").path("title").asText(null));
 
                 String prBranch = rootNode.path("pull_request").path("head").path("ref").asText();
                 result.setBranch(prBranch);
